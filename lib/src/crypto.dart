@@ -47,7 +47,14 @@ dynamic decodeValue(String encodedValue, String variationType) {
   }
 }
 
-/// Decodes a map of base64 encoded strings
+/// Decodes a map of base64-encoded keys and values.
+///
+/// Matches JS sdk-common `decodeObject`: both keys and values are base64 on the
+/// wire. If a key or value is not valid base64 or does not decode to valid
+/// UTF-8, it is returned unchanged. Plaintext that is valid base64 and decodes
+/// to valid UTF-8 is decoded.
 Map<String, String> decodeStringMap(Map<String, String> encodedMap) {
-  return encodedMap.map((key, value) => MapEntry(key, decodeBase64(value)));
+  return encodedMap.map(
+    (key, value) => MapEntry(decodeBase64(key), decodeBase64(value)),
+  );
 }
