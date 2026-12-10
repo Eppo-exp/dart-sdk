@@ -3,6 +3,7 @@ import 'package:test/test.dart';
 import 'package:eppo/src/crypto.dart';
 import 'package:eppo/src/http_client.dart';
 import 'package:eppo/src/assignment_logger.dart';
+import 'package:eppo/src/bandit_logger.dart';
 import 'package:eppo/src/assignment_cache.dart';
 import 'package:eppo/src/precompute_client.dart';
 import 'package:eppo/src/subject.dart';
@@ -21,6 +22,16 @@ class MockEppoHttpClient implements EppoHttpClient {
     Map<String, String> headers,
   ) async {
     return responseData;
+  }
+}
+
+/// Mock implementation of BanditLogger for testing
+class MockBanditLogger implements BanditLogger {
+  final List<BanditEvent> loggedEvents = [];
+
+  @override
+  void logBanditEvent(BanditEvent event) {
+    loggedEvents.add(event);
   }
 }
 
@@ -338,10 +349,12 @@ void main() {
         expect(holdoutLogger.loggedEvents, hasLength(1));
 
         final event = holdoutLogger.loggedEvents.first;
-        expect(event.extraLogging, equals({
-          'holdoutKey': 'activeHoldout',
-          'holdoutVariation': 'status_quo',
-        }));
+        expect(
+            event.extraLogging,
+            equals({
+              'holdoutKey': 'activeHoldout',
+              'holdoutVariation': 'status_quo',
+            }));
         expect(event.holdoutKey, equals('activeHoldout'));
         expect(event.holdoutVariation, equals('status_quo'));
         expect(
@@ -514,6 +527,78 @@ void main() {
         // Verify another log was made
         expect(loggerWithCache.loggedEvents, hasLength(2));
       });
+    });
+  });
+
+  group('EppoPrecomputedClient bandit attribute decoding', () {
+    test('decodes wire-encoded bandit attribute keys for the logged event',
+        () async {
+      const sdkKey = 'test-sdk-key';
+      const subjectKey = 'test-subject';
+      final salt = encodeBase64('test-salt');
+      final flagHash = getMD5Hash('bandit-flag', salt: salt);
+
+      // Real precomputed responses base64 the attribute keys as well as the
+      // values, as in test-sample-data/configuration-wire/precomputed-v1.json.
+      final response = {
+        'flags': {
+          flagHash: {
+            'allocationKey': encodeBase64('allocation-1'),
+            'variationKey': encodeBase64('variation-1'),
+            'variationType': 'string',
+            'doLog': true,
+            'variationValue': encodeBase64('show_red_button'),
+          },
+        },
+        'bandits': {
+          flagHash: {
+            'banditKey': encodeBase64('recommendation-model-v1'),
+            'action': encodeBase64('show_red_button'),
+            'actionProbability': 0.85,
+            'optimalityGap': 0.12,
+            'modelVersion': encodeBase64('v2.3.1'),
+            'actionNumericAttributes': {
+              encodeBase64('expectedConversion'): encodeBase64('0.23'),
+            },
+            'actionCategoricalAttributes': {
+              encodeBase64('category'): encodeBase64('promotion'),
+            },
+          },
+        },
+        'salt': salt,
+        'format': 'precomputed',
+        'obfuscated': true,
+        'createdAt': '2023-01-01T00:00:00Z',
+        'environment': {'name': 'test-env'},
+      };
+
+      final banditLogger = MockBanditLogger();
+      final client = EppoPrecomputedClient(
+        sdkKey,
+        SubjectEvaluation(subject: Subject(subjectKey: subjectKey)),
+        ClientConfiguration(
+          sdkPlatform: SdkPlatform.dart,
+          apiClient: EppoApiClient(
+            sdkKey: sdkKey,
+            sdkVersion: '1.0.0',
+            sdkPlatform: SdkPlatform.dart,
+            httpClient: MockEppoHttpClient(response),
+          ),
+          assignmentLogger: MockAssignmentLogger(),
+          banditLogger: banditLogger,
+        ),
+      );
+      await client.fetchPrecomputedFlags();
+
+      final evaluation = client.getBanditAction('bandit-flag', 'default');
+      expect(evaluation.action, equals('show_red_button'));
+      expect(banditLogger.loggedEvents, hasLength(1));
+
+      final event = banditLogger.loggedEvents.single;
+      expect(
+          event.actionNumericAttributes, equals({'expectedConversion': 0.23}));
+      expect(
+          event.actionCategoricalAttributes, equals({'category': 'promotion'}));
     });
   });
 }

@@ -214,13 +214,11 @@ class EppoPrecomputedClient {
     final decodedModelVersion = decodeBase64(obfuscatedBandit.modelVersion);
     final decodedActionNumericAttributes =
         obfuscatedBandit.actionNumericAttributes.map(
-      (key, value) =>
-          MapEntry(key, double.tryParse(decodeBase64(value)) ?? 0.0),
+      (key, value) => MapEntry(
+          decodeBase64(key), double.tryParse(decodeBase64(value)) ?? 0.0),
     );
     final decodedActionCategoricalAttributes =
-        obfuscatedBandit.actionCategoricalAttributes.map(
-      (key, value) => MapEntry(key, decodeBase64(value)),
-    );
+        decodeStringMap(obfuscatedBandit.actionCategoricalAttributes);
 
     final assignedVariation = getStringAssignment(flagKey, defaultValue);
 
